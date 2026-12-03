@@ -6,6 +6,7 @@ from .io.scheduler import ALGORITMOS
 from .io.ssd import MODOS_WL
 from .shell import Shell
 from . import memory as modulo_memoria
+from . import process as modulo_processos
 from .fs.erros import FSError
 from .fs.util import parse_size
 from .memory.reserved import POLITICAS
@@ -44,6 +45,9 @@ def main():
     ap.add_argument("--swap-size", type=_tam, default=_tam("256KB"))
     ap.add_argument("--swap-device", choices=["hdd", "ssd"], default="hdd")
     ap.add_argument("--report-every", type=int, default=10, help="relatório de fragmentação a cada N operações (0=off)")
+    # Etapa 5: Processos e Concorrência
+    ap.add_argument("--quantum", type=int, default=2, help="quantum inicial do Round-Robin (ms)")
+    ap.add_argument("--seed", type=int, default=1, help="semente dos eventos/referências aleatórios")
     args = ap.parse_args()
 
     entrada_saida = modulo_io.criar_io(args.block_size, args.blocks, args.device, args.raid,
@@ -66,6 +70,10 @@ def main():
         swap_io, args.ram_reserved, args.kernel_base, args.ram_dynamic, args.page_size,
         args.replacement, args.reserved_policy, seguranca, args.report_every)
     modulo_memoria.registrar(shell, memoria, sistema)
+    # Etapa 5: processos e concorrência (usa memória, E/S e segurança das etapas anteriores)
+    processos = modulo_processos.ProcessManager(memoria, entrada_saida, seguranca, args.seed)
+    processos.quantum = args.quantum
+    modulo_processos.registrar(shell, processos)
 
     print(f"Simulador de SO iniciado (alocação {args.strategy}; "
           f"armazenamento: {entrada_saida.backend.descricao()}). Digite 'help'.")

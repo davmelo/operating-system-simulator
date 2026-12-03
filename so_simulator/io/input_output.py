@@ -77,6 +77,10 @@ class InputOutput:
             self._valid.discard(i)
             self.backend.trim(i)
 
+    def blocos_gravados(self):
+        """Blocos lógicos que já têm conteúdo (para quem quiser gerar E/S sobre dados reais)."""
+        return sorted(self._valid)
+
     # ------------------------------------------------------------ configuração
     def set_algo(self, algo):
         if algo not in ALGORITMOS:

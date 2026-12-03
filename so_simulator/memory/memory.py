@@ -77,6 +77,7 @@ class MemoryManager:
         self.seq = 0                                 # ordem de chegada das páginas
         self.ops = 0
         self.refs = self.hits = self.faltas = self.evicoes = 0
+        self._relogio_externo = False
 
     # ------------------------------------------------------------ configuração
     def set_algoritmo(self, nome):
@@ -111,7 +112,7 @@ class MemoryManager:
                 return p
         raise MemoriaError(f"processo não encontrado: {ref}")
 
-    def criar_processo(self, nome, tamanho, tipo="normal"):
+    def criar_processo(self, nome, tamanho, tipo="normal", verbose=True):
         if tipo not in ("critical", "normal"):
             raise MemoriaError("tipo inválido (use critical ou normal)")
         if tamanho <= 0:
@@ -120,26 +121,27 @@ class MemoryManager:
             raise MemoriaError(f"já existe um processo chamado '{nome}'")
         if tipo == "critical":
             self._exigir_root()
-            proc = self._criar_critico(nome, tamanho)
+            proc = self._criar_critico(nome, tamanho, verbose)
         else:
-            proc = self._criar_normal(nome, tamanho)
-        self._fim_operacao()
+            proc = self._criar_normal(nome, tamanho, verbose)
+        self._fim_operacao(verbose)
         return proc
 
     def _novo_pid(self):
         pid, self.prox_pid = self.prox_pid, self.prox_pid + 1
         return pid
 
-    def _criar_critico(self, nome, tamanho):
+    def _criar_critico(self, nome, tamanho, verbose=True):
         seg = self.reservada.alocar(nome, self.prox_pid, tamanho)    # pode falhar: o PID só é gasto depois
         proc = Processo(self._novo_pid(), nome, "critical", tamanho, self._usuario(), self.agora, segmento=seg)
         self.procs[proc.pid] = proc
-        print(f"[CRIAÇÃO DE PROCESSO CRÍTICO - ÁREA RESERVADA] '{nome}' (PID {proc.pid}, dono: {proc.dono})")
-        print(f"- Alocado de forma contígua na Área Reservada: [{mb(seg.inicio)} até {mb(seg.fim)}] "
-              f"({kb(seg.tamanho)})")
+        if verbose:
+            print(f"[CRIAÇÃO DE PROCESSO CRÍTICO - ÁREA RESERVADA] '{nome}' (PID {proc.pid}, dono: {proc.dono})")
+            print(f"- Alocado de forma contígua na Área Reservada: [{mb(seg.inicio)} até {mb(seg.fim)}] "
+                  f"({kb(seg.tamanho)})")
         return proc
 
-    def _criar_normal(self, nome, tamanho):
+    def _criar_normal(self, nome, tamanho, verbose=True):
         ps = self.tamanho_pagina
         n = math.ceil(tamanho / ps)
         if n > self.n_frames + self.swap.n_slots:
@@ -148,6 +150,8 @@ class MemoryManager:
         proc = Processo(self._novo_pid(), nome, "normal", tamanho, self._usuario(), self.agora,
                         tabela=[PTE() for _ in range(n)])
         self.procs[proc.pid] = proc
+        if not verbose:
+            return proc
         print("[CRIAÇÃO DE PROCESSO NÃO CRÍTICO - MEMÓRIA VIRTUAL]")
         print(f"Processo            : '{nome}' (PID {proc.pid}, dono: {proc.dono})")
         print(f"Tamanho do Processo : {kb(tamanho)} ({tamanho} Bytes)")
@@ -174,33 +178,46 @@ class MemoryManager:
         print("Status: Tabela de Páginas gerada sem alocar molduras na RAM (Alocação por demanda).")
         return proc
 
-    def encerrar(self, ref):
+    def encerrar(self, ref, verbose=True, forcar=False):
+        """`forcar=True`: chamada do kernel (gerenciador de processos), sem checar o dono."""
         proc = self.buscar(ref)
-        self._autorizar(proc, "encerrar")
+        if not forcar:
+            self._autorizar(proc, "encerrar")
         if proc.tipo == "critical":
             seg = self.reservada.liberar(proc.pid)
-            print(f"[ENCERRAMENTO DE PROCESSO CRÍTICO] Processo '{proc.nome}' finalizado.")
-            print(f"Área de {kb(seg.tamanho)} no intervalo [{mb(seg.inicio)} a {mb(seg.fim)}] "
-                  "liberada na Área Reservada da RAM.")
+            if verbose:
+                print(f"[ENCERRAMENTO DE PROCESSO CRÍTICO] Processo '{proc.nome}' finalizado.")
+                print(f"Área de {kb(seg.tamanho)} no intervalo [{mb(seg.inicio)} a {mb(seg.fim)}] "
+                      "liberada na Área Reservada da RAM.")
         else:
-            molduras = 0
-            for pte in proc.tabela:
-                if pte.presente:
-                    self.frames[pte.moldura].limpar()
-                    molduras += 1
-            paginas_swap = self.swap.liberar_processo(proc.pid)
-            print(f"[ENCERRAMENTO DE PROCESSO] Processo '{proc.nome}' (PID {proc.pid}) finalizado.")
-            print(f"Liberadas {molduras} moldura(s) da RAM dinâmica e {paginas_swap} página(s) do Swap.")
+            molduras, paginas_swap = self.liberar_paginas(proc)
+            if verbose:
+                print(f"[ENCERRAMENTO DE PROCESSO] Processo '{proc.nome}' (PID {proc.pid}) finalizado.")
+                print(f"Liberadas {molduras} moldura(s) da RAM dinâmica e {paginas_swap} página(s) do Swap.")
         del self.procs[proc.pid]
-        self._fim_operacao()
+        self._fim_operacao(verbose)
+
+    def liberar_paginas(self, proc):
+        """Devolve as molduras e o swap do processo (a tabela de páginas continua, vazia)."""
+        molduras = 0
+        for pte in proc.tabela:
+            if pte.presente:
+                self.frames[pte.moldura].limpar()
+                pte.presente, pte.moldura = False, None
+                molduras += 1
+        return molduras, self.swap.liberar_processo(proc.pid)
 
     # ------------------------------------------------------------ paginação: referência e page fault
-    def referenciar(self, proc, pagina, escrita=False, log=None):
+    def referenciar(self, proc, pagina, escrita=False, log=None, agora=None):
         """Uma referência à página lógica `pagina`. Devolve (moldura, info)."""
         if not 0 <= pagina < proc.paginas:
             raise MemoriaError(f"[VIOLAÇÃO DE SEGMENTAÇÃO] Página Lógica {pagina} fora do espaço de "
                                f"endereçamento de '{proc.nome}' (páginas 0 a {proc.paginas - 1})")
-        self.agora += T_REF
+        self._relogio_externo = agora is not None       # o escalonador pode ditar o tempo (ms)
+        if agora is None:
+            self.agora += T_REF
+        else:
+            self.agora = agora
         self.refs += 1
         proc.acessos += 1
         pte = proc.tabela[pagina]
@@ -232,6 +249,8 @@ class MemoryManager:
             if precisa and not self.swap.pode_gravar(vit.pid, vit.pagina):
                 raise MemoriaError("[FALHA] Swap cheio: não há onde guardar a página substituída")
             info["vitima"] = (vit.pid, vit.pagina, precisa)
+            info["explicacao"] = linhas
+            info["ocioso_ms"] = self.agora - vit.ultimo_acesso
             self._despejar(vit, precisa, log)
             frame = vit
         else:
@@ -249,7 +268,8 @@ class MemoryManager:
         frame.carregado_em, frame.dados = self.agora, dados
         pte = proc.tabela[pagina]
         pte.presente, pte.moldura = True, frame.idx
-        self.agora += T_FALTA
+        if not self._relogio_externo:
+            self.agora += T_FALTA
         log(f"- Carregando Página Lógica {pagina} do {proc.nome} na Moldura Física {frame.idx} (RAM Dinâmica).")
         log(f"- Tabela de Páginas atualizada: Página Lógica {pagina} ---> Moldura Física {frame.idx}.")
         return frame
@@ -493,8 +513,8 @@ class MemoryManager:
                 estado = "AUSENTE (cópia no Swap)" if self.swap.tem(proc.pid, i) else "AUSENTE (nunca carregada)"
                 print(f"{i:>3} | {estado:<27} | {'-':>7} | - | -")
 
-    def _fim_operacao(self):
+    def _fim_operacao(self, verbose=True):
         self.ops += 1
-        if self.intervalo and self.ops % self.intervalo == 0:
+        if verbose and self.intervalo and self.ops % self.intervalo == 0:
             print(f"\n[RELATÓRIO PERIÓDICO - após {self.ops} operações de memória]")
             self.relatorio_fragmentacao()
