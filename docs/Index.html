@@ -130,25 +130,6 @@
       const flags = document.getElementById("flags").value;
       pyodide.globals.set("USER_FLAGS", flags);
 
-      await pyodide.runPythonAsync(`
-import sys, shlex, js
-from so_simulator.shell import Shell
-from so_simulator.__main__ import main
-
-# Adapta o loop do Shell para aguardar entrada assíncrona do navegador
-async def _async_loop(self):
-    while True:
-        linha = (await js.readLineFromTerminal(self.prompt())).strip()
-        if linha == "exit":
-            print("Sessão encerrada. Clique em 'Reiniciar Simulador' para começar novamente.")
-            break
-        self.executar(linha)
-
-Shell.loop = lambda self: None  # evita bloqueio síncrono
-sys.argv = ["so_simulator"] + shlex.split(USER_FLAGS)
-main()
-      `);
-
       // Como main() criou a instância de Shell, expomos uma versão limpa rodando _async_loop
       await pyodide.runPythonAsync(`
 import sys, shlex, argparse, js
