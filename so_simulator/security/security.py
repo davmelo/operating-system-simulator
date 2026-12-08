@@ -8,6 +8,35 @@ import hmac
 import os
 import time
 
+ITERACOES = 200_000
+ITERACOES_REDUZIDAS = 2_000      # só no navegador (Python puro): as senhas vivem apenas na memória da simulação
+
+
+def pbkdf2(senha, salt, iteracoes=ITERACOES, dklen=32):
+    """PBKDF2-HMAC-SHA256. Usa o hashlib (OpenSSL) quando existe; senão (ex.: Pyodide/navegador,
+    que não traz pbkdf2_hmac) cai para uma versão em Python puro, com menos iterações."""
+    if hasattr(hashlib, "pbkdf2_hmac"):
+        return hashlib.pbkdf2_hmac("sha256", senha, salt, iteracoes, dklen)
+    iteracoes = min(iteracoes, ITERACOES_REDUZIDAS)
+    return _pbkdf2_python(senha, salt, iteracoes, dklen)
+
+
+def _pbkdf2_python(senha, salt, iteracoes, dklen=32):
+    base = hmac.new(senha, digestmod=hashlib.sha256)
+    saida = b""
+    for i in range(1, -(-dklen // 32) + 1):
+        h = base.copy()
+        h.update(salt + i.to_bytes(4, "big"))
+        u = h.digest()
+        t = int.from_bytes(u, "big")
+        for _ in range(iteracoes - 1):
+            h = base.copy()
+            h.update(u)
+            u = h.digest()
+            t ^= int.from_bytes(u, "big")
+        saida += t.to_bytes(32, "big")
+    return saida[:dklen]
+
 from ..fs.erros import FSError
 from ..fs.node import Node
 
@@ -36,7 +65,7 @@ class SecurityManager:
     @staticmethod
     def _password(password, salt=None):
         salt = salt or os.urandom(16)
-        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000)
+        digest = pbkdf2(password.encode(), salt)
         return salt, digest
 
     def _add_user(self, username, password, group="users", admin=False):
@@ -209,9 +238,7 @@ class SecurityManager:
     @staticmethod
     def _derive_file_keys(key, salt):
         """Deriva chaves independentes de cifra e autenticação; nunca persiste a senha."""
-        material = hashlib.pbkdf2_hmac(
-            "sha256", str(key).encode(), salt, 200_000, dklen=64
-        )
+        material = pbkdf2(str(key).encode(), salt, dklen=64)
         return material[:32], material[32:]
 
     def _validar_chave(self, crypto, key):

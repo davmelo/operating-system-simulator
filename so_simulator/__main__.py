@@ -21,7 +21,7 @@ def _tam(txt):
         raise argparse.ArgumentTypeError(str(e))
 
 
-def main():
+def criar_parser():
     ap = argparse.ArgumentParser(prog="so_simulator")
     ap.add_argument("--strategy", choices=list(modulo_fs.ALOCADORES), default="indexada")
     ap.add_argument("--block-size", type=int, default=4096)
@@ -48,8 +48,11 @@ def main():
     # Etapa 5: Processos e Concorrência
     ap.add_argument("--quantum", type=int, default=2, help="quantum inicial do Round-Robin (ms)")
     ap.add_argument("--seed", type=int, default=1, help="semente dos eventos/referências aleatórios")
-    args = ap.parse_args()
+    return ap
 
+
+def montar(args):
+    """Monta o simulador completo (Etapas 1 a 5). Devolve (shell, mensagem de boas-vindas)."""
     entrada_saida = modulo_io.criar_io(args.block_size, args.blocks, args.device, args.raid,
                                        args.disks, args.io_algo, args.tracks, args.head,
                                        args.ssd_wl, args.ssd_pages_per_block)
@@ -75,8 +78,13 @@ def main():
     processos.quantum = args.quantum
     modulo_processos.registrar(shell, processos)
 
-    print(f"Simulador de SO iniciado (alocação {args.strategy}; "
-          f"armazenamento: {entrada_saida.backend.descricao()}). Digite 'help'.")
+    return shell, (f"Simulador de SO iniciado (alocação {args.strategy}; "
+                   f"armazenamento: {entrada_saida.backend.descricao()}). Digite 'help'.")
+
+
+def main():
+    shell, boas_vindas = montar(criar_parser().parse_args())
+    print(boas_vindas)
     shell.loop()
 
 

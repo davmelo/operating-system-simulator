@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de Sistema Operacional</title>
+<style>
+  :root { --bg:#0f1419; --painel:#161c24; --borda:#2a3441; --texto:#d6deeb; --verde:#7fd962; --azul:#6cb6ff; --cinza:#8b98a8; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--texto); display: flex; flex-direction: column;
+         font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  header { background: var(--painel); border-bottom: 1px solid var(--borda); padding: 8px 12px;
+           display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; color: var(--azul); font-weight: 600; }
+  button, select, input { font: inherit; color: var(--texto); background: var(--bg); border: 1px solid var(--borda);
+                          border-radius: 6px; padding: 5px 9px; }
+  button { cursor: pointer; } button:hover, select:hover { border-color: var(--azul); }
+  #opcoes-box { width: 100%; display: none; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--cinza); }
+  #opcoes-box.aberto { display: flex; }
+  #opcoes { flex: 1; min-width: 200px; }
+  main { flex: 1; overflow-y: auto; padding: 10px 12px 14px; -webkit-overflow-scrolling: touch; }
+  #saida { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; }
+  #linha { display: flex; gap: 6px; align-items: baseline; }
+  #prompt { color: var(--verde); white-space: pre; }
+  #entrada { flex: 1; min-width: 0; background: transparent; border: none; outline: none; padding: 0;
+             font-size: 16px; color: var(--texto); caret-color: var(--verde); }
+  .cmd { color: var(--verde); } .info { color: var(--cinza); } .erro { color: #ff7b72; }
+  footer { color: var(--cinza); font-size: 12px; padding: 4px 12px 8px; border-top: 1px solid var(--borda); background: var(--painel); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador de SO</h1>
+  <select id="exemplos" aria-label="Exemplos prontos" disabled>
+    <option value="">Exemplos prontos…</option>
+  </select>
+  <button id="btn-reiniciar" disabled>Reiniciar</button>
+  <button id="btn-limpar">Limpar tela</button>
+  <button id="btn-opcoes">Opções</button>
+  <div id="opcoes-box">
+    <label for="opcoes">Opções de inicialização:</label>
+    <input id="opcoes" placeholder="ex.: --raid 5 --disks 3 --ram-dynamic 16KB --io-algo sstf" autocomplete="off" spellcheck="false">
+    <span>(valem no próximo “Reiniciar”)</span>
+  </div>
+</header>
+<main id="terminal">
+  <pre id="saida"></pre>
+  <form id="linha" autocomplete="off">
+    <span id="prompt"></span>
+    <input id="entrada" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           aria-label="Comando" disabled>
+  </form>
+</main>
+<footer>Digite <b>help</b> para ver os comandos · ↑/↓ repetem comandos · tudo roda no seu navegador (Python via WebAssembly), sem servidor.</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.js"></script>
+<script>
+"use strict";
+const PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
+const LIMITE_CARACTERES = 400000;
+
+const EXEMPLOS = [
+  { t: "Etapa 1 · Sistema de arquivos", args: "", cmds: [
+    "mkdir /sistema", "mkdir /sistema/notas", "create /sistema/notas/teste.txt --size 10KB",
+    'write /sistema/notas/teste.txt --text "ola mundo"', "cat /sistema/notas/teste.txt", "tree", "fs_status --details"] },
+  { t: "Etapa 2 · Escalonamento de disco (Exemplo 2.1)", args: "--io-algo sstf", cmds: [
+    "io_sched --tracks 98,183,37,122,14 --head 53 --algo sstf",
+    "io_sched --tracks 98,183,37,122,14 --head 53 --algo all"] },
+  { t: "Etapa 2 · RAID 5 e falha de disco (Exemplo 2.2)", args: "--raid 5 --disks 3", cmds: [
+    "mkdir /dados", "write_file /dados/planilha.csv --size 8KB --teste-falha", "raid_status"] },
+  { t: "Etapa 2 · SSD e Wear Leveling", args: "", cmds: ["ssd_demo --writes 600"] },
+  { t: "Etapa 3 · Segurança e proteção", args: "", cmds: [
+    "useradd carlos MinhaSenha devs", "mkdir /sistema", "create /sistema/config.sys --size 1KB",
+    "chmod /sistema/config.sys 750", "logout", "login --user carlos --password MinhaSenha",
+    "mkdir /home/carlos/documentos", 'write_file /home/carlos/documentos/segredo.txt --text "meu conteúdo"',
+    'write /sistema/config.sys --text "invasor"', "useradd intruso 123", "logout",
+    "login --user root --password root", "encrypt_file /home/carlos/documentos/segredo.txt --key MinhaChave123",
+    "cat /home/carlos/documentos/segredo.txt", "cat /home/carlos/documentos/segredo.txt --key MinhaChave123", "antivirus_scan /", "security_log"] },
+  { t: "Etapa 4 · Área reservada e compactação (Exemplo 4.1)", args: "", cmds: [
+    'create_process --name "Kernel_DiskDriver" --size 512KB --type critical',
+    'create_process --name "Kernel_NetDriver" --size 1024KB --type critical',
+    'create_process --name "Kernel_CryptoEngine" --size 512KB --type critical',
+    'terminate_process --name "Kernel_NetDriver"', "memory_status --reserved", "memory_compact --reserved"] },
+  { t: "Etapa 4 · Memória virtual, page fault e LRU (Exemplo 4.2)", args: "--ram-dynamic 12KB", cmds: [
+    'create_process --name "App_Editor" --size 8KB', 'create_process --name "App_Navegador" --size 10KB --type normal',
+    'execute_step --process App_Editor --instruction "LOAD_DATA Página 0"',
+    'execute_step --process App_Editor --instruction "STORE_DATA Página 1"',
+    'execute_step --process App_Navegador --instruction "LOAD_DATA Página 1"',
+    "translate_address --process App_Navegador --page 1 --offset 100",
+    'execute_step --process App_Navegador --instruction "LOAD_DATA Página 2"', "memory_status"] },
+  { t: "Etapa 5 · Processos, syscalls, mutex e escalonamento (Exemplos 5.1–5.4)", args: "--ram-dynamic 16KB", cmds: [
+    "mkdir /dados", "write_file /dados/a.txt --size 8KB",
+    'create_process --name "App_Web" --burst 8ms --priority 1 --syscall "read_disk at 3ms (duration: 4ms)"',
+    'create_process --name "App_Render" --burst 5ms --priority 2',
+    'create_process --name "App_Docs" --burst 4ms --priority 1',
+    'create_thread --process App_Render --thread T1 --burst 4ms --mutex "Buffer_Video at 0ms hold 3ms"',
+    'create_thread --process App_Render --thread T2 --burst 3ms --mutex "Buffer_Video at 0ms hold 1ms"',
+    "run_simulation --process App_Web --steps 4",
+    "schedule --algorithm Priority_RR --quantum 2ms"] },
+];
+
+const $ = (id) => document.getElementById(id);
+const saida = $("saida"), entrada = $("entrada"), promptEl = $("prompt"), terminal = $("terminal");
+let web = null, historico = [], posHist = 0, ocupado = false;
+
+function escreve(texto, classe) {
+  if (classe) { const s = document.createElement("span"); s.className = classe; s.textContent = texto; saida.appendChild(s); }
+  else saida.appendChild(document.createTextNode(texto));
+  while (saida.textContent.length > LIMITE_CARACTERES && saida.firstChild) saida.removeChild(saida.firstChild);
+  terminal.scrollTop = terminal.scrollHeight;
+}
+const pausa = () => new Promise((r) => setTimeout(r, 0));
+const mensagemErro = (e) => String((e && e.message) || e).trim().split("\n").filter(Boolean).pop().replace(/^\w*(Error|Exit):\s*/, "");
+
+function atualizaPrompt() { promptEl.textContent = web ? web.prompt() : ""; }
+function bloqueia(sim) {
+  ocupado = sim; entrada.disabled = sim;
+  for (const id of ["exemplos", "btn-reiniciar"]) $(id).disabled = sim;
+  if (!sim) entrada.focus({ preventScroll: true });
+}
+
+async function carregar() {
+  escreve("Carregando o simulador (Python no navegador)… na 1ª vez leva alguns segundos.\n", "info");
+  const pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
+  const resp = await fetch("so_simulator.zip");
+  if (!resp.ok) throw new Error("não achei so_simulator.zip (rode: python build_web.py)");
+  pyodide.unpackArchive(await resp.arrayBuffer(), "zip");
+  web = pyodide.pyimport("so_simulator.web");
+}
+
+async function reiniciar(args) {
+  saida.textContent = "";
+  try { escreve(web.iniciar(args || "") + "\n", "info"); }
+  catch (e) { escreve("Opções inválidas: " + mensagemErro(e) + "\n", "erro"); web.iniciar(""); }
+  atualizaPrompt();
+}
+
+async function executa(linha) {
+  escreve(promptEl.textContent, "cmd"); escreve(linha + "\n");
+  await pausa();
+  try { escreve(web.executar(linha)); } catch (e) { escreve("erro interno: " + mensagemErro(e) + "\n", "erro"); }
+  atualizaPrompt();
+}
+
+async function rodaExemplo(i) {
+  const ex = EXEMPLOS[i];
+  bloqueia(true);
+  await reiniciar(ex.args);
+  if (ex.args) escreve(`(exemplo iniciado com: ${ex.args})\n`, "info");
+  for (const c of ex.cmds) await executa(c);
+  bloqueia(false);
+}
+
+$("linha").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (ocupado || !web) return;
+  const linha = entrada.value.trim();
+  entrada.value = "";
+  if (!linha) { escreve(promptEl.textContent + "\n", "cmd"); return; }
+  historico.push(linha); posHist = historico.length;
+  bloqueia(true); await executa(linha); bloqueia(false);
+});
+entrada.addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowUp" && posHist > 0) { entrada.value = historico[--posHist]; ev.preventDefault(); }
+  else if (ev.key === "ArrowDown") { posHist = Math.min(posHist + 1, historico.length); entrada.value = historico[posHist] || ""; ev.preventDefault(); }
+  else if (ev.key === "l" && ev.ctrlKey) { saida.textContent = ""; ev.preventDefault(); }
+});
+terminal.addEventListener("click", () => { if (!getSelection().toString()) entrada.focus({ preventScroll: true }); });
+$("btn-limpar").addEventListener("click", () => { saida.textContent = ""; entrada.focus(); });
+$("btn-opcoes").addEventListener("click", () => $("opcoes-box").classList.toggle("aberto"));
+$("btn-reiniciar").addEventListener("click", async () => { bloqueia(true); await reiniciar($("opcoes").value); bloqueia(false); });
+$("exemplos").addEventListener("change", async (ev) => {
+  const i = ev.target.value; ev.target.value = "";
+  if (i !== "") await rodaExemplo(Number(i));
+});
+EXEMPLOS.forEach((ex, i) => { const o = document.createElement("option"); o.value = i; o.textContent = ex.t; $("exemplos").appendChild(o); });
+
+(async () => {
+  try {
+    await carregar();
+    await reiniciar("");
+    bloqueia(false);
+  } catch (e) {
+    escreve("Falha ao carregar: " + mensagemErro(e) + "\n", "erro");
+  }
+})();
+</script>
+</body>
+</html>

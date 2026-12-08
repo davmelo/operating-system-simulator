@@ -332,3 +332,23 @@ Sem E/S a fórmula é a clássica `WT = TAT - burst`; com E/S o tempo bloqueado 
 ### Simplificações
 Uma CPU, tempo em ms inteiros, syscall bloqueia só a thread que a chamou, page fault não bloqueia a thread,
 liberação de mutex por tempo de CPU retido (ou ao terminar), fila de espera do mutex em FIFO.
+
+## Executável na web (GitHub Pages)
+
+O simulador roda **inteiro no navegador**: o Python é executado via [Pyodide](https://pyodide.org) (WebAssembly), sem servidor.
+A página é `web/index.html` (terminal com histórico, botão **Reiniciar**, campo de **Opções** de inicialização e uma lista de
+**Exemplos prontos** das 5 etapas). A ponte entre a página e o simulador é `so_simulator/web.py`.
+
+**Publicar (uma vez):**
+1. Faça o merge no `main` e dê push (o repositório precisa ser **público** no plano gratuito do GitHub).
+2. No GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+3. A aba **Actions** roda o workflow *Publicar simulador na web* (roda os testes, gera `web/so_simulator.zip` e publica).
+   O link fica em `https://davmelo.github.io/operating-system-simulator/` (também aparece no resumo do workflow).
+
+**Testar localmente:** `python build_web.py && cd web && python -m http.server 8000` e abrir `http://localhost:8000`.
+
+**Sem Actions:** `python build_web.py docs`, commit da pasta `docs/` e **Pages → Deploy from a branch → `/docs`**.
+
+Observações: o 1º acesso baixa ~10 MB do Pyodide (depois fica em cache); no navegador a senha do `login` deve ir na linha
+(`login --user ana --password SENHA`) e o PBKDF2 usa menos iterações (Python puro). O estado vive só na aba (recarregar
+reinicia o simulador).
